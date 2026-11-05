@@ -8,3 +8,8 @@
 {this is not valid JSON}
 {"timestamp":"2026-10-17T10:00:35","level":"WARNING","message":"Memory usage high"}
 ERROR Database timeout
+
+[ERROR] 2026-10-17 10:00:15 - Database timeout
+[INFO] 2026-10-17 10:00:20 - Server started
+2026-10-17 10:00:40 ERROR Database connection timeout
+2026-10-17 10:00:45 ERROR Database connection timeout
