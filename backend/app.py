@@ -135,7 +135,7 @@ def analyze_uploaded_logs():
 
         analysis = analyze_logs(
             results,
-            run_llm=False
+            run_llm=True
         )
 
         anomaly_report = analysis.get(

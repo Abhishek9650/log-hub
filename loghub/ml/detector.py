@@ -1,282 +1,152 @@
 
-from datetime import datetime, timezone
-from collections import Counter
-from bisect import bisect_left, bisect_right
-
-from sklearn.ensemble import IsolationForest
-
-import math
+from .model_registry import predict_logs
 
 
-# 1. Convert timestamps into comparable numeric values
-def _timestamp_to_seconds(timestamp):
-    """
-    Convert a datetime into seconds since the Unix epoch.
+# ==================================================
+# 1. SECURITY PATTERNS
+# ==================================================
 
-    Naive timestamps are treated as UTC.
-    Timezone-aware timestamps are converted using their timezone.
-    """
-    if timestamp.tzinfo is None:
-        timestamp = timestamp.replace(tzinfo=timezone.utc)
+SECURITY_PATTERNS = {
 
-    return timestamp.timestamp()
+    "cmd.exe":
+        "Possible command execution probe",
 
+    "winnt/system32":
+        "Possible Windows system path probe",
 
-# 2. Feature extraction
-def extract_features(logs):
+    "%252e":
+        "Possible double-encoded path traversal",
 
-    if not logs:
-        return []
+    "../":
+        "Possible path traversal",
 
-    features = []
+    "union select":
+        "Possible SQL injection pattern",
 
-    severity_mapping = {
-        "INFO": 1,
-        "WARNING": 2,
-        "ERROR": 3,
-        "CRITICAL": 4
-    }
+    "or 1=1":
+        "Possible SQL injection pattern",
 
-    suspicious_keywords = [
-        "failed login",
-        "unauthorized",
-        "sql injection",
-        "authentication failed",
-        "connection lost",
-        "cmd.exe",
-        "winnt/system32",
-        "%252e",
-        "../",
-        "union select",
-        "or 1=1",
-        "/etc/passwd",
-        "powershell"
-    ]
+    "/etc/passwd":
+        "Possible sensitive file access probe",
 
-    # Count repeated messages
-    message_counts = Counter(
-        str(log.get("message") or "").strip().lower()
-        for log in logs
-    )
+    "powershell":
+        "Possible PowerShell command probe",
 
-    # Parse timestamps and preserve original log order
-    timestamps = []
+    "sql injection":
+        "Possible SQL injection attempt",
 
-    for log in logs:
-        try:
-            timestamp = datetime.fromisoformat(
-                str(log.get("timestamp", ""))
-            )
+    "unauthorized":
+        "Possible unauthorized access attempt",
 
-            timestamp_seconds = _timestamp_to_seconds(
-                timestamp
-            )
+    "failed login":
+        "Possible login failure",
 
-        except (ValueError, TypeError, OverflowError):
-            timestamp_seconds = None
+    "authentication failed":
+        "Possible authentication failure",
 
-        timestamps.append(timestamp_seconds)
+    "permission denied":
+        "Possible unauthorized permission access",
 
-    # Sort valid timestamps for efficient frequency calculation
-    sorted_timestamps = sorted(
-        timestamp
-        for timestamp in timestamps
-        if timestamp is not None
-    )
-
-    # Calculate logs within a 60-second window
-    frequency_counts = []
-
-    for timestamp in timestamps:
-
-        if timestamp is None:
-            frequency_counts.append(0)
-            continue
-
-        window_start = timestamp - 60
-        window_end = timestamp + 60
-
-        left_index = bisect_left(
-            sorted_timestamps,
-            window_start
-        )
-
-        right_index = bisect_right(
-            sorted_timestamps,
-            window_end
-        )
-
-        frequency_in_window = (
-            right_index - left_index
-        )
-
-        frequency_counts.append(
-            frequency_in_window
-        )
-
-    # Build feature rows
-    for i, log in enumerate(logs):
-
-        # Severity score
-        level = str(
-            log.get("level") or "UNKNOWN"
-        ).upper()
-
-        severity_score = severity_mapping.get(
-            level, 0
-        )
-
-        # Message
-        message = str(
-            log.get("message") or ""
-        )
-
-        message_length = len(message)
-
-        # Extract hour
-        try:
-            timestamp = datetime.fromisoformat(
-                str(log.get("timestamp", ""))
-            )
-
-            hour = timestamp.hour
-
-        except (ValueError, TypeError):
-            hour = 0
-
-        # Suspicious keyword count
-        message_lower = message.lower()
-
-        keyword_count = sum(
-            1
-            for keyword in suspicious_keywords
-            if keyword in message_lower
-        )
-
-        # Repeated message count
-        normalized_message = (
-            message.strip().lower()
-        )
-
-        repeated_message_count = message_counts[
-            normalized_message
-        ]
-
-        repeated_message_count_log = math.log1p(
-            repeated_message_count
-        )
-
-        # Logs within 60 seconds
-        frequency_in_window = frequency_counts[i]
-
-        frequency_in_window_log = math.log1p(
-            frequency_in_window
-        )
-
-        feature_row = [
-            severity_score,
-            message_length,
-            hour,
-            keyword_count,
-            repeated_message_count_log,
-            frequency_in_window_log
-        ]
-
-        features.append(feature_row)
-
-    return features
+    "access denied":
+        "Possible access restriction"
+}
 
 
-# 3. Train Isolation Forest
-def train_isolation_forest(features):
+# ==================================================
+# 2. SECURITY PATTERN DETECTION
+# ==================================================
 
-    model = IsolationForest(
-        n_estimators=100,
-        contamination=0.1,
-        random_state=42,
-        n_jobs=-1
-    )
+def detect_security_patterns(message):
 
-    model.fit(features)
+    message_lower = str(message or "").lower()
 
-    return model
+    matched_patterns = []
+
+    for pattern, description in SECURITY_PATTERNS.items():
+
+        if pattern in message_lower:
+
+            matched_patterns.append({
+                "pattern": pattern,
+                "description": description
+            })
+
+    return matched_patterns
 
 
-# 4. Detect anomalies
+# ==================================================
+# 3. FORMAT ANOMALY REPORT
+# ==================================================
+
 def detect_ml_anomalies(
     logs,
-    model,
-    features=None
+    predictions,
+    scores,
+    features,
+    feature_names,
+    source
 ):
+    """
+    Combines ML anomaly predictions and independent
+    security pattern detection.
 
-    # Reuse features if already extracted
-    if features is None:
-        features = extract_features(logs)
+    Prediction convention:
+        1 = Anomaly
+        0 = Normal
+    """
 
-    if not features:
-        return []
-
-    predictions = model.predict(features)
-    scores = model.decision_function(features)
+    if not (
+        len(logs)
+        == len(predictions)
+        == len(scores)
+        == len(features)
+    ):
+        raise ValueError(
+            "Logs, predictions, scores and features "
+            "must have equal lengths."
+        )
 
     ml_report = []
 
-    # Known suspicious request indicators
-    security_patterns = {
-        "cmd.exe": "Possible command execution probe",
-        "winnt/system32": "Possible Windows system path probe",
-        "%252e": "Possible double-encoded path traversal",
-        "../": "Possible path traversal",
-        "union select": "Possible SQL injection pattern",
-        "or 1=1": "Possible SQL injection pattern",
-        "/etc/passwd": "Possible sensitive file access probe",
-        "powershell": "Possible PowerShell command probe"
-    }
+    for i, log in enumerate(logs):
 
-    for i, prediction in enumerate(predictions):
-
-        log = logs[i]
+        prediction = predictions[i]
+        score = scores[i]
         feature_row = features[i]
 
-        message = str(
-            log.get("message") or ""
-        )
+        message = str(log.get("message") or "")
 
-        message_lower = message.lower()
+        # ------------------------------------------
+        # A. ML prediction
+        # ------------------------------------------
 
-        # ML detection
+        # Updated convention:
+        # 1 = Anomaly
+        # 0 = Normal
+
         is_ml_anomaly = bool(
-            prediction == -1
+            int(prediction) == 1
         )
 
-        # Independent security pattern detection
-        matched_security_patterns = []
+        # ------------------------------------------
+        # B. Independent security detection
+        # ------------------------------------------
 
-        for pattern, description in security_patterns.items():
-
-            if pattern in message_lower:
-                matched_security_patterns.append({
-                    "pattern": pattern,
-                    "description": description
-                })
+        security_indicators = detect_security_patterns(
+            message
+        )
 
         has_security_signal = bool(
-            matched_security_patterns
+            security_indicators
         )
 
-        # Report if ML or security detection triggers
+        # Skip logs without any findings
         if not is_ml_anomaly and not has_security_signal:
             continue
 
-        # Feature values
-        feature_details = {
-            "severity_score": feature_row[0],
-            "message_length": feature_row[1],
-            "hour": feature_row[2],
-            "suspicious_keyword_count": feature_row[3],
-            "repeated_message_count_log": feature_row[4],
-            "frequency_in_window_log": feature_row[5]
-        }
+        # ------------------------------------------
+        # C. Detection sources
+        # ------------------------------------------
 
         detection_sources = []
 
@@ -284,9 +154,11 @@ def detect_ml_anomalies(
             detection_sources.append("ML")
 
         if has_security_signal:
-            detection_sources.append(
-                "SECURITY_RULE"
-            )
+            detection_sources.append("SECURITY_RULE")
+
+        # ------------------------------------------
+        # D. Detection reasons
+        # ------------------------------------------
 
         reasons = []
 
@@ -301,34 +173,76 @@ def detect_ml_anomalies(
                 "Suspicious security pattern detected"
             )
 
-        # Preserve original source filename
+        # ------------------------------------------
+        # E. Feature details
+        # ------------------------------------------
+
+        feature_details = {
+
+            name: round(float(value), 4)
+
+            for name, value in zip(
+                feature_names,
+                feature_row
+            )
+
+        }
+
+        # ------------------------------------------
+        # F. Source filename
+        # ------------------------------------------
+
         source_file = log.get(
-            "source_file", "unknown"
+            "source_file",
+            log.get(
+                "source",
+                source.upper()
+            )
         )
 
+        # ------------------------------------------
+        # G. Final anomaly object
+        # ------------------------------------------
+
         anomaly = {
+
             "source_file": source_file,
-            "line_number": log.get("line_number"),
-            "timestamp": log.get("timestamp"),
-            "level": log.get("level", "UNKNOWN"),
+
+            "line_number": log.get(
+                "line_number",
+                log.get("LineId")
+            ),
+
+            "timestamp": str(
+                log.get("timestamp", "")
+            ),
+
+            "level": log.get(
+                "level",
+                log.get("Level", "UNKNOWN")
+            ),
+
             "message": message,
 
+            "model_source": source,
+
             "anomaly_score": round(
-                float(scores[i]), 4
+                float(score),
+                4
             ),
 
             "is_ml_anomaly": is_ml_anomaly,
+
             "has_security_signal": has_security_signal,
 
             "detection_sources": detection_sources,
 
-            "security_indicators": (
-                matched_security_patterns
-            ),
+            "security_indicators": security_indicators,
 
             "reason": " | ".join(reasons),
 
             "feature_details": feature_details
+
         }
 
         ml_report.append(anomaly)
@@ -336,35 +250,140 @@ def detect_ml_anomalies(
     return ml_report
 
 
-# 5. Complete ML pipeline
-def run_ml_detection(logs):
+# ==================================================
+# 4. COMPLETE ML DETECTION PIPELINE
+# ==================================================
 
-    if len(logs) < 10:
+def run_ml_detection(logs, source=None):
+    """
+    Complete source-specific ML detection pipeline.
+
+    1. Selects the appropriate model.
+    2. Extracts source-specific features.
+    3. Applies the saved anomaly threshold.
+    4. Runs independent security pattern detection.
+    5. Returns a unified anomaly report.
+    """
+
+    if not logs:
+
         return {
+
+            "status": "success",
+
+            "source": source,
+
+            "total_logs": 0,
+
+            "anomalies_detected": 0,
+
+            "anomalies": []
+
+        }
+
+    if len(logs) < 3:
+
+        return {
+
             "status": "insufficient_data",
+
             "message": (
                 "At least 10 logs are recommended "
                 "for initial ML analysis."
             ),
+
+            "source": source,
+
+            "total_logs": len(logs),
+
+            "anomalies_detected": 0,
+
             "anomalies": []
+
         }
 
-    # Extract features only once
-    features = extract_features(logs)
+    try:
 
-    model = train_isolation_forest(
-        features
-    )
+        # ------------------------------------------
+        # A. Select source-specific model
+        # ------------------------------------------
 
-    ml_report = detect_ml_anomalies(
-        logs,
-        model,
-        features=features
-    )
+        result = predict_logs(
+            logs,
+            source=source
+        )
 
-    return {
-        "status": "success",
-        "total_logs": len(logs),
-        "anomalies_detected": len(ml_report),
-        "anomalies": ml_report
-    }
+        selected_source = result["source"]
+
+        # ------------------------------------------
+        # B. Format predictions
+        # ------------------------------------------
+
+        ml_report = detect_ml_anomalies(
+
+            logs=logs,
+
+            predictions=result["predictions"],
+
+            scores=result["scores"],
+
+            features=result["features"],
+
+            feature_names=result["feature_names"],
+
+            source=selected_source
+
+        )
+
+        # ------------------------------------------
+        # C. Return unified result
+        # ------------------------------------------
+
+        return {
+
+            "status": "success",
+
+            "source": selected_source,
+
+            "total_logs": len(logs),
+
+            "anomalies_detected": len(ml_report),
+
+            "ml_anomalies_detected": sum(
+                1 for item in ml_report
+                if item["is_ml_anomaly"]
+            ),
+
+            "security_signals_detected": sum(
+                1 for item in ml_report
+                if item["has_security_signal"]
+            ),
+
+            "threshold": result.get("threshold"),
+
+            "anomalies": ml_report
+
+        }
+
+    except Exception as error:
+
+        print(
+            "ML detection failed:",
+            error
+        )
+
+        return {
+
+            "status": "error",
+
+            "source": source,
+
+            "message": str(error),
+
+            "total_logs": len(logs),
+
+            "anomalies_detected": 0,
+
+            "anomalies": []
+
+        }

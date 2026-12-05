@@ -5,9 +5,9 @@ from .report_generator import generate_unified_report
 from .security_detector import detect_security_events
 
 
-# --------------------------------------------------
-# 1. LLM configuration
-# --------------------------------------------------
+# ==================================================
+# 1. LLM CONFIGURATION
+# ==================================================
 
 MAX_LLM_CANDIDATES = 3
 
@@ -35,20 +35,51 @@ LLM_CANDIDATE_KEYWORDS = [
 ]
 
 
-# --------------------------------------------------
-# 2. Generate a unique log identifier
-# --------------------------------------------------
+# ==================================================
+# 2. GENERATE A UNIQUE LOG IDENTIFIER
+# ==================================================
 
 def get_log_key(log):
+
     source_file = log.get("source_file", "unknown")
     line_number = log.get("line_number")
 
     return f"{source_file}:{line_number}"
 
 
-# --------------------------------------------------
-# 3. Build a set of already-detected log identifiers
-# --------------------------------------------------
+# ==================================================
+# 3. FILTER LOGS FOR ML DETECTION
+# ==================================================
+
+def filter_logs_for_ml(logs, anomaly_report):
+    """
+    Remove logs already detected by the rule-based
+    detector.
+
+    Only unresolved logs are passed to ML.
+    Original log identifiers are preserved.
+    """
+
+    rule_detected_keys = set(anomaly_report.keys())
+
+    ml_input_logs = []
+
+    for log in logs:
+
+        log_key = get_log_key(log)
+
+        if log_key not in rule_detected_keys:
+
+            ml_input_logs.append(log)
+
+    excluded_count = len(logs) - len(ml_input_logs)
+
+    return ml_input_logs, excluded_count
+
+
+# ==================================================
+# 4. BUILD DETECTED LOG IDENTIFIERS
+# ==================================================
 
 def get_detected_log_keys(
     anomaly_report,
@@ -67,18 +98,20 @@ def get_detected_log_keys(
 
     # ML findings
     for anomaly in ml_result.get("anomalies", []):
+
         detected_keys.add(get_log_key(anomaly))
 
     # Security findings
     for finding in security_findings:
+
         detected_keys.add(get_log_key(finding))
 
     return detected_keys
 
 
-# --------------------------------------------------
-# 4. Select logs for LLM investigation
-# --------------------------------------------------
+# ==================================================
+# 5. SELECT LOGS FOR LLM INVESTIGATION
+# ==================================================
 
 def select_llm_candidates(
     logs,
@@ -116,8 +149,7 @@ def select_llm_candidates(
 
         seen_keys.add(log_key)
 
-        # Strict fallback:
-        # Skip if ANY previous detector selected this log.
+        # Skip logs already selected by previous layers
         if log_key in detected_keys:
             continue
 
@@ -140,16 +172,15 @@ def select_llm_candidates(
             "matched_keywords": matched_keywords
         })
 
-        # Respect the LLM request limit
         if len(candidates) >= MAX_LLM_CANDIDATES:
             break
 
     return candidates
 
 
-# --------------------------------------------------
-# 5. Prepare context for Gemini
-# --------------------------------------------------
+# ==================================================
+# 6. PREPARE CONTEXT FOR GEMINI
+# ==================================================
 
 def build_llm_context(candidate):
 
@@ -184,9 +215,9 @@ Do not invent evidence that is not present in the log.
 """
 
 
-# --------------------------------------------------
-# 6. Run LLM investigation safely
-# --------------------------------------------------
+# ==================================================
+# 7. RUN LLM INVESTIGATION SAFELY
+# ==================================================
 
 def run_llm_investigation(
     candidates,
@@ -201,7 +232,9 @@ def run_llm_investigation(
     """
 
     if not candidates:
+
         print("LLM: No unresolved candidates found.")
+
         return
 
     try:
@@ -219,11 +252,13 @@ def run_llm_investigation(
         })
 
         print("LLM initialization failed:", error)
+
         return
 
     for candidate in candidates:
 
         anomaly_key = candidate["anomaly_key"]
+
         log_context = build_llm_context(candidate)
 
         try:
@@ -247,13 +282,12 @@ def run_llm_investigation(
                 f"LLM investigation failed: {anomaly_key}: {error}"
             )
 
-            # Continue with remaining candidates
             continue
 
 
-# --------------------------------------------------
-# 7. Build detection coverage statistics
-# --------------------------------------------------
+# ==================================================
+# 8. BUILD DETECTION COVERAGE STATISTICS
+# ==================================================
 
 def build_detection_coverage(
     logs,
@@ -320,90 +354,192 @@ def build_detection_coverage(
             detected_by.append("LLM")
 
         if detected_by:
+
             status = "detected"
 
         elif log_key in llm_error_keys:
+
             status = "llm_failed"
 
         elif log_key in llm_candidate_keys:
+
             status = "llm_pending"
 
         else:
+
             status = "undetected"
 
         log_status.append({
-            "source_file": log.get("source_file", "unknown"),
+
+            "source_file": log.get(
+                "source_file",
+                "unknown"
+            ),
+
             "line_number": log.get("line_number"),
+
             "message": log.get("message", ""),
+
             "detected_by": detected_by,
+
             "status": status
+
         })
 
     return {
+
         "total_logs": len(logs),
 
         "rule_detected": len(rule_keys),
+
+        "ml_input_logs": ml_result.get(
+            "total_logs",
+            0
+        ),
+
         "ml_detected": len(ml_keys),
+
         "security_detected": len(security_keys),
 
         "detected_by_previous_layers": len(all_detected_keys),
 
         "llm_candidates": len(llm_candidate_keys),
+
         "llm_analyzed": len(llm_success_keys),
+
         "llm_failed": len(llm_error_keys),
 
         "undetected": sum(
-            1 for item in log_status
+            1
+            for item in log_status
             if item["status"] == "undetected"
         ),
 
         "log_status": log_status
+
     }
 
 
-# --------------------------------------------------
-# 8. Main LogHub analysis pipeline
-# --------------------------------------------------
+# ==================================================
+# 9. MAIN LOGHUB ANALYSIS PIPELINE
+# ==================================================
 
 def analyze_logs(results, run_llm=False):
     """
-    Complete LogHub analysis pipeline.
+    Complete sequential LogHub analysis pipeline.
 
-    Layer 1: Rule-based detection
-    Layer 2: ML anomaly detection
-    Layer 3: Security detection
-    Layer 4: LLM fallback for unresolved candidates
+    Layer 1: Rule-based detection on all logs.
+    Layer 2: ML detection only on rule-unmatched logs.
+    Layer 3: Security detection independently on all logs.
+    Layer 4: LLM fallback for unresolved candidates.
 
     LLM never investigates logs already selected
-    by any of the first three layers.
+    by Rule, ML or Security.
     """
 
     # ----------------------------------------------
     # Layer 1: Rule-based detection
     # ----------------------------------------------
 
+    print("\n[Layer 1] Running rule-based detection...")
+
     anomaly_report, volume_finding = (
         generate_anomaly_report(results)
     )
 
+    rule_detected_count = len(anomaly_report)
+
+    print(
+        f"Rule-based findings: {rule_detected_count}"
+    )
+
     # ----------------------------------------------
-    # Layer 2: ML anomaly detection
+    # Filter logs before ML
     # ----------------------------------------------
 
-    ml_result = run_ml_detection(results)
+    ml_input_logs, rule_excluded_count = (
+        filter_logs_for_ml(
+            results,
+            anomaly_report
+        )
+    )
+
+    print(
+        f"Logs excluded from ML: {rule_excluded_count}"
+    )
+
+    print(
+        f"Logs remaining for ML: {len(ml_input_logs)}"
+    )
 
     # ----------------------------------------------
-    # Layer 3: Security detection
+    # Layer 2: ML detection
     # ----------------------------------------------
 
-    security_findings = detect_security_events(results)
+    print("\n[Layer 2] Running ML detection...")
+
+    if ml_input_logs:
+
+        ml_result = run_ml_detection(
+            ml_input_logs
+        )
+
+    else:
+
+        ml_result = {
+
+            "status": "success",
+
+            "source": None,
+
+            "message": (
+                "All logs were already selected "
+                "by rule-based detection."
+            ),
+
+            "total_logs": 0,
+
+            "anomalies_detected": 0,
+
+            "anomalies": []
+
+        }
+
+    ml_result["rule_excluded_logs"] = rule_excluded_count
+
+    print(
+        f"ML status: {ml_result.get('status')}"
+    )
+
+    print(
+        f"ML anomalies detected: "
+        f"{ml_result.get('anomalies_detected', 0)}"
+    )
+
+    # ----------------------------------------------
+    # Layer 3: Independent security detection
+    # ----------------------------------------------
+
+    print("\n[Layer 3] Running security detection...")
+
+    security_findings = detect_security_events(
+        results
+    )
+
+    print(
+        f"Security findings: {len(security_findings)}"
+    )
 
     # ----------------------------------------------
     # Layer 4: LLM fallback
     # ----------------------------------------------
 
+    print("\n[Layer 4] Preparing LLM fallback...")
+
     llm_results = {}
+
     llm_errors = []
+
     llm_candidates = []
 
     if run_llm:
@@ -415,15 +551,25 @@ def analyze_logs(results, run_llm=False):
             security_findings
         )
 
+        print(
+            f"LLM candidates selected: {len(llm_candidates)}"
+        )
+
         run_llm_investigation(
             llm_candidates,
             llm_results,
             llm_errors
         )
 
+    else:
+
+        print("LLM execution disabled.")
+
     # ----------------------------------------------
     # Layer 5: Unified report
     # ----------------------------------------------
+
+    print("\n[Layer 5] Generating unified report...")
 
     unified_report = generate_unified_report(
         anomaly_report,
@@ -448,10 +594,11 @@ def analyze_logs(results, run_llm=False):
     )
 
     # ----------------------------------------------
-    # Return complete analysis
+    # Final analysis response
     # ----------------------------------------------
 
     return {
+
         "anomaly_report": anomaly_report,
 
         "volume_finding": volume_finding,
@@ -469,4 +616,5 @@ def analyze_logs(results, run_llm=False):
         "detection_coverage": detection_coverage,
 
         "unified_report": unified_report
+
     }

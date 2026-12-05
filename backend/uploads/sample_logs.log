@@ -25,3 +25,4 @@ ERROR Database timeout
 2026-10-17 10:02:20 CRITICAL Database server unavailable
 2026-10-17 10:03:00 INFO Deadlock detected between transaction coordinator and background worker
 2026-10-17 10:04:00 INFO Dependency failure counter remains unchanged, but downstream acknowledgements have stopped advancing despite successful health checks
+2026-12-05 14:32:18 ERROR payment-service Unexpected termination of worker process after dependency initialization failed; service unavailable and recovery timeout exceeded. Root cause could not be identified.
