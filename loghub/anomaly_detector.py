@@ -186,25 +186,31 @@ def generate_anomaly_report(logs):
 
     return anomaly_report, volume_finding
 
-
 # 7. Helper function
 def add_anomaly(anomaly_report, log, reason):
 
     line_number = log["line_number"]
+    source_file = log.get("source_file", "unknown")
 
-    if line_number in anomaly_report:
+    # Create a unique key for each file and line
+    anomaly_key = f"{source_file}:{line_number}"
 
-        if reason not in anomaly_report[line_number]["reasons"]:
-            anomaly_report[line_number]["reasons"].append(reason)
+    if anomaly_key in anomaly_report:
+
+        if reason not in anomaly_report[anomaly_key]["reasons"]:
+            anomaly_report[anomaly_key]["reasons"].append(reason)
 
     else:
-        anomaly_report[line_number] = {
+        anomaly_report[anomaly_key] = {
+            "source_file": source_file,
+            "line_number": line_number,
             "timestamp": log["timestamp"],
             "level": log["level"],
             "message": log["message"],
             "reasons": [reason]
         }
 
+        
 # '''for testing repeted_error working'''
 
 # if __name__ == "__main__":

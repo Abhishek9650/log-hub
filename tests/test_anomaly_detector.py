@@ -165,3 +165,94 @@ def test_invalid_timestamps():
     detect_time_window_anomalies(logs, report)
 
     assert len(report) == 0
+
+
+
+import pytest
+
+from loghub.dataset_loader import (
+    parse_apache_line,
+    parse_linux_line,
+    load_dataset
+)
+
+
+def test_apache_complete_log():
+
+    line = (
+        "[Thu Jun 09 06:07:04 2005] "
+        "[notice] LDAP: Built with OpenLDAP LDAP SDK"
+    )
+
+    result = parse_apache_line(line, 1)
+
+    assert result["timestamp"] == "2005-06-09T06:07:04"
+    assert result["level"] == "INFO"
+    assert result["message"] == "LDAP: Built with OpenLDAP LDAP SDK"
+    assert result["source"] == "Apache"
+    assert result["parse_status"] == "complete"
+
+
+def test_apache_partial_log():
+
+    line = "script not found or unable to stat"
+
+    result = parse_apache_line(line, 10)
+
+    assert result["timestamp"] is None
+    assert result["level"] == "UNKNOWN"
+    assert result["message"] == line
+    assert result["parse_status"] == "partial"
+
+
+def test_linux_standard_log():
+
+    line = "Jun  9 06:06:20 combo syslogd 1.4.1: restart."
+
+    result = parse_linux_line(line, 1)
+
+    assert result["timestamp"] == "Jun  9 06:06:20"
+    assert result["host"] == "combo"
+    assert result["process"] == "syslogd 1.4.1"
+    assert result["message"] == "restart."
+    assert result["level"] == "UNKNOWN"
+
+
+def test_linux_fallback_log():
+
+    line = "Sep 28 09:09:19 combo exiting on signal 15"
+
+    result = parse_linux_line(line, 20)
+
+    assert result["host"] == "combo"
+    assert result["process"] is None
+    assert result["message"] == "exiting on signal 15"
+
+
+def test_unsupported_dataset_type():
+
+    with pytest.raises(ValueError):
+        load_dataset("data/raw/Apache.log", "unknown")
+
+
+def test_dataset_line_numbers(tmp_path):
+
+    file_path = tmp_path / "apache_test.log"
+
+    file_path.write_text(
+        "[Thu Jun 09 06:07:04 2005] [notice] Server started\n"
+        "script not found or unable to stat\n",
+        encoding="utf-8"
+    )
+
+    valid_logs, invalid_logs = load_dataset(
+        str(file_path),
+        "apache"
+    )
+
+    assert len(valid_logs) == 2
+    assert len(invalid_logs) == 0
+
+    assert valid_logs[0]["line_number"] == 1
+    assert valid_logs[1]["line_number"] == 2
+    assert valid_logs[1]["parse_status"] == "partial"

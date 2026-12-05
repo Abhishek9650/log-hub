@@ -1,5 +1,5 @@
 
-from loghub.ml_detector import run_ml_detection
+from loghub.ml.detector import run_ml_detection
 
 sample_logs = [
     {

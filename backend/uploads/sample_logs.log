@@ -1,0 +1,27 @@
+
+2026-10-17 10:00:01 INFO Server started on port 5000
+2026-10-17 10:00:05 INFO User login successful
+2026-10-17 10:00:10 WARNING Database response time high
+2026-10-17 10:00:15 ERROR Database connection timeout
+2026-10-17 10:00:20 ERROR Database connection timeout
+2026-10-17 10:00:25 INFO Request completed successfully
+2026-10-17 10:00:30 ERROR Payment service unavailable
+{this is not valid JSON}
+{"timestamp":"2026-10-17T10:00:35","level":"WARNING","message":"Memory usage high"}
+ERROR Database timeout
+
+[ERROR] 2026-10-17 10:00:15 - Database timeout
+[INFO] 2026-10-17 10:00:20 - Server started
+2026-10-17 10:00:40 ERROR Database connection timeout
+2026-10-17 10:00:45 ERROR Database connection timeout
+2026-10-17 10:01:00 INFO Failed login attempt
+2026-10-17 10:01:05 INFO Unauthorized access detected
+2026-10-17 10:01:10 WARNING SQL injection attempt detected
+2026-10-17 10:01:15 INFO Normal user activity
+2026-10-17 10:02:00 ERROR Database connection lost
+2026-10-17 10:02:05 ERROR Payment service failed
+2026-10-17 10:02:10 CRITICAL Server resource exhausted
+2026-10-17 10:02:15 ERROR API request timeout
+2026-10-17 10:02:20 CRITICAL Database server unavailable
+2026-10-17 10:03:00 INFO Deadlock detected between transaction coordinator and background worker
+2026-10-17 10:04:00 INFO Dependency failure counter remains unchanged, but downstream acknowledgements have stopped advancing despite successful health checks

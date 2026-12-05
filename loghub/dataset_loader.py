@@ -3,7 +3,10 @@ import re
 from datetime import datetime
 
 
-# Apache log pattern
+# ==========================================
+# 1. Apache log pattern
+# ==========================================
+
 APACHE_PATTERN = re.compile(
     r"^\[(?P<timestamp>.*?)\]\s+"
     r"\[(?P<level>[a-zA-Z]+)\]\s+"
@@ -11,7 +14,10 @@ APACHE_PATTERN = re.compile(
 )
 
 
-# Linux syslog pattern
+# ==========================================
+# 2. Linux syslog pattern
+# ==========================================
+
 LINUX_PATTERN = re.compile(
     r"^(?P<timestamp>[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2})\s+"
     r"(?P<host>\S+)\s+"
@@ -19,6 +25,10 @@ LINUX_PATTERN = re.compile(
     r"(?P<message>.*)$"
 )
 
+
+# ==========================================
+# 3. Apache severity mapping
+# ==========================================
 
 APACHE_LEVEL_MAPPING = {
     "debug": "DEBUG",
@@ -33,12 +43,82 @@ APACHE_LEVEL_MAPPING = {
 }
 
 
+# ==========================================
+# 4. Linux severity classification
+# ==========================================
+
+def classify_linux_severity(message):
+    """
+    Infer Linux severity from message text.
+
+    This is heuristic classification.
+    It is not the original syslog severity.
+    """
+
+    message = message.lower()
+
+    # Error indicators
+    error_patterns = [
+        "error",
+        "failed",
+        "failure",
+        "fatal",
+        "panic",
+        "unable to",
+        "cannot",
+        "not found",
+        "segmentation fault"
+    ]
+
+    for pattern in error_patterns:
+        if pattern in message:
+            return "ERROR"
+
+    # Warning indicators
+    warning_patterns = [
+        "warning",
+        "warn:",
+        "deprecated",
+        "retrying",
+        "degraded"
+    ]
+
+    for pattern in warning_patterns:
+        if pattern in message:
+            return "WARNING"
+
+    # Informational indicators
+    info_patterns = [
+        "started",
+        "startup succeeded",
+        "initialized",
+        "initialised",
+        "loaded",
+        "version",
+        "registered",
+        "mounted",
+        "ready"
+    ]
+
+    for pattern in info_patterns:
+        if pattern in message:
+            return "INFO"
+
+    # Avoid guessing when the message is unclear
+    return "UNKNOWN"
+
+
+# ==========================================
+# 5. Parse Apache log line
+# ==========================================
 
 def parse_apache_line(line, line_number):
 
     match = APACHE_PATTERN.match(line.strip())
 
+    # Case 1: Structured Apache log
     if match:
+
         data = match.groupdict()
 
         try:
@@ -50,7 +130,8 @@ def parse_apache_line(line, line_number):
             return {
                 "timestamp": timestamp,
                 "level": APACHE_LEVEL_MAPPING.get(
-                    data["level"].lower(), "UNKNOWN"
+                    data["level"].lower(),
+                    "UNKNOWN"
                 ),
                 "message": data["message"],
                 "line_number": line_number,
@@ -62,7 +143,7 @@ def parse_apache_line(line, line_number):
         except ValueError:
             pass
 
-    # Preserve messages without timestamp or severity
+    # Case 2: Unstructured or partially parsed message
     if line.strip():
 
         return {
@@ -78,49 +159,74 @@ def parse_apache_line(line, line_number):
     return None
 
 
+# ==========================================
+# 6. Parse Linux log line
+# ==========================================
 
 def parse_linux_line(line, line_number):
 
-    match = LINUX_PATTERN.match(line.strip())
+    line = line.strip()
+
+    # Standard Linux syslog format
+    match = LINUX_PATTERN.match(line)
 
     if match:
+
         data = match.groupdict()
+        message = data["message"].strip()
 
         return {
             "timestamp": data["timestamp"],
-            "level": "UNKNOWN",
-            "message": data["message"],
+            "level": classify_linux_severity(message),
+            "message": message,
             "line_number": line_number,
             "source": "Linux",
             "host": data["host"],
-            "process": data["process"].strip()
+            "process": data["process"].strip(),
+            "parse_status": "complete"
         }
 
-    # Handle Linux messages without process: prefix
+    # Fallback for Linux logs without a process name
     fallback_pattern = re.compile(
         r"^(?P<timestamp>[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2})\s+"
         r"(?P<host>\S+)\s+"
         r"(?P<message>.+)$"
     )
 
-    match = fallback_pattern.match(line.strip())
+    match = fallback_pattern.match(line)
 
     if match:
+
         data = match.groupdict()
+        message = data["message"].strip()
 
         return {
             "timestamp": data["timestamp"],
-            "level": "UNKNOWN",
-            "message": data["message"],
+            "level": classify_linux_severity(message),
+            "message": message,
             "line_number": line_number,
             "source": "Linux",
             "host": data["host"],
-            "process": None
+            "process": None,
+            "parse_status": "complete"
         }
 
-    return None
+    # Preserve unrecognised lines instead of discarding them
+    return {
+        "timestamp": None,
+        "level": "UNKNOWN",
+        "message": line,
+        "line_number": line_number,
+        "source": "Linux",
+        "host": None,
+        "process": None,
+        "parse_status": "partial"
+    }
 
 
+# ==========================================
+# 7. Load dataset
+# ==========================================
 
 def load_dataset(file_path, dataset_type):
 
@@ -137,7 +243,12 @@ def load_dataset(file_path, dataset_type):
     if parser is None:
         raise ValueError("Unsupported dataset type")
 
-    with open(file_path, "r", encoding="utf-8", errors="replace") as file:
+    with open(
+        file_path,
+        "r",
+        encoding="utf-8",
+        errors="replace"
+    ) as file:
 
         for line_number, line in enumerate(file, start=1):
 
@@ -148,6 +259,7 @@ def load_dataset(file_path, dataset_type):
 
             if parsed_log:
                 valid_logs.append(parsed_log)
+
             else:
                 invalid_logs.append({
                     "line_number": line_number,

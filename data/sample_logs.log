@@ -1,3 +1,4 @@
+
 2026-10-17 10:00:01 INFO Server started on port 5000
 2026-10-17 10:00:05 INFO User login successful
 2026-10-17 10:00:10 WARNING Database response time high
@@ -22,3 +23,5 @@ ERROR Database timeout
 2026-10-17 10:02:10 CRITICAL Server resource exhausted
 2026-10-17 10:02:15 ERROR API request timeout
 2026-10-17 10:02:20 CRITICAL Database server unavailable
+2026-10-17 10:03:00 INFO Deadlock detected between transaction coordinator and background worker
+2026-10-17 10:04:00 INFO Dependency failure counter remains unchanged, but downstream acknowledgements have stopped advancing despite successful health checks
