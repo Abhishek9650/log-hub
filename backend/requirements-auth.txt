@@ -1,0 +1,6 @@
+Flask
+flask-cors
+pymongo[srv]
+PyJWT
+python-dotenv
+reportlab
